@@ -18,7 +18,6 @@ public abstract class Minigame : MonoBehaviour
 
     protected HeadInput Head { get; private set; }
     protected ExerciseSettings Settings { get; private set; }
-    protected RectTransform Root { get; private set; }
 
     /// <summary>Seconds played (paused time not counted).</summary>
     protected float Elapsed { get; private set; }
@@ -36,10 +35,10 @@ public abstract class Minigame : MonoBehaviour
     float wallTime;             // seconds since Begin, including pauses (for the angle log)
     StringBuilder angleRows;
 
-    public void Begin(RectTransform root, HeadInput head, ExerciseSettings settings,
+    public void Begin(HeadInput head, ExerciseSettings settings,
                       SessionContext sessionContext, Action<MinigameResult> finished)
     {
-        Root = root;
+        
         Head = head;
         Settings = settings;
         onFinished = finished;
@@ -54,7 +53,7 @@ public abstract class Minigame : MonoBehaviour
         Reps = new RepTracker(settings);
         Reps.RepFinished += r => SessionLogger.WriteRep(sessionId, context, Title, r);
 
-        Build();
+        OnBegin();
         IsRunning = true;
     }
 
@@ -67,12 +66,9 @@ public abstract class Minigame : MonoBehaviour
             LogSession(false, null);
         }
         onFinished = null;
-        if (Root != null)
-            for (int i = Root.childCount - 1; i >= 0; i--)
-                Destroy(Root.GetChild(i).gameObject);
     }
 
-    protected abstract void Build();
+    protected abstract void OnBegin();
     protected abstract void Tick(float dt);
 
     protected void Finish(MinigameResult result)

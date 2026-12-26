@@ -1,18 +1,22 @@
+using System;
 using TMPro;
 using UnityEngine;
-using UnityEngine.EventSystems;
+using UnityEngine.Events;
 using UnityEngine.UI;
-#if ENABLE_INPUT_SYSTEM
-using UnityEngine.InputSystem.UI;
-using UnityEditor;
-
-#endif
 #if UNITY_ANDROID
 using UnityEngine.Android;
 #endif
 
 public class PrototypeApp : MonoBehaviour
 {
+    [Serializable]
+    public class GameEntry
+    {
+        [Tooltip("The minigame prefab (LighthouseGame, WindingPathGame or CleaningGame on its root).")]
+        public Minigame prefab;
+        [Tooltip("The menu button that starts this game.")]
+        public Button playButton;
+    }
     [Header("Head input")]
     [Tooltip("The MoveNetHeadInput (camera).")]
     public HeadInput cameraInput;
@@ -41,23 +45,70 @@ public class PrototypeApp : MonoBehaviour
 
     // Note: values changed in the app's settings screen are saved on the device and
     // override the Inspector values above. 'Reset to defaults' goes back to the Inspector values.
+    [Header("Minigames (prefab + its menu button)")]
+    public GameEntry[] games = new GameEntry[0];
 
-    static readonly Color Background = new Color(0.07f, 0.13f, 0.20f);
-    static readonly Color Panel = new Color(0.10f, 0.18f, 0.27f);
+    [Header("Screens (children of the Canvas)")]
+    public GameObject menuScreen;
+    public GameObject calibrationScreen;
+    public GameObject gameScreen;
+    public GameObject resultScreen;
+    public SettingsScreen settingsScreen;
 
-    Minigame[] games;
-    Minigame current;
+    [Header("Menu screen")]
+    public Button settingsButton;
+    [Tooltip("Optional: switches between camera and touch input (for testing).")]
+    public Button inputButton;
+    [Tooltip("Optional: small text with participant, settings and number of saved sessions.")]
+    public TMP_Text menuInfo;
+
+    [Header("Calibration screen")]
+    [Tooltip("The instruction text (e.g. the text in your Camera check card).")]
+    public TMP_Text calibrationText;
+    [Tooltip("The camera frame object (hidden in touch mode).")]
+    public GameObject calibrationPreviewFrame;
+    [Tooltip("The RawImage inside the camera frame, with an Aspect Ratio Fitter.")]
+    public RawImage calibrationPreview;
+    [Tooltip("Optional: the head-and-shoulders outline on top of the camera picture.")]
+    public Image calibrationOutline;
+    [Tooltip("Optional: outline picture while searching (dashed).")]
+    public Sprite outlineSearching;
+    [Tooltip("Optional: outline picture when the patient is in view (solid lime).")]
+    public Sprite outlineAligned;
+
+    [Header("Game screen")]
+    [Tooltip("Empty, stretched object under the top bar. The minigame prefab is placed inside it.")]
+    public RectTransform gameArea;
+    [Tooltip("The title in the top bar.")]
+    public TMP_Text hudTitle;
+    [Tooltip("Optional: the live angle readout (for testing).")]
+    public TMP_Text hudReadout;
+    [Tooltip("Optional: the small dot in the top bar that shows if tracking works.")]
+    public Image trackingDot;
+    public Color trackingOnColor = new Color32(0xA0, 0xC4, 0x14, 0xFF);    // Brand lime
+    public Color trackingLostColor = new Color32(0xEE, 0x7A, 0x0D, 0xFF);  // Accent orange
+    [Tooltip("The 'I can't see you' overlay (its text is set in the Editor).")]
+    public GameObject lostOverlay;
+    [Tooltip("Optional: the small camera frame in the corner.")]
+    public GameObject gamePreviewFrame;
+    [Tooltip("Optional: the RawImage inside it, with an Aspect Ratio Fitter.")]
+    public RawImage gamePreview;
+
+    [Header("Results screen")]
+    public TMP_Text resultTitle;
+    public TMP_Text resultBody;
+    public Button playAgainButton;
+
+    [Header("Every button that goes back to the menu")]
+    [Tooltip("The 'Menu' buttons in the top bars, the results 'Back to menu' button, etc.")]
+    public Button[] menuButtons = new Button[0];
+
+    Minigame selected;   // the prefab chosen in the menu (kept for 'Play again')
+    Minigame current;    // the running copy, or null
     HeadInput head;
-
-    RectTransform menuScreen, calibrationScreen, gameScreen, resultScreen, gameArea;
-    TMP_Text hudTitle, hudReadout, calibrationText, resultTitle, resultBody, lostText;
-    GameObject lostOverlay;
-    Button inputButton;
-    RawImage calibrationPreview, gamePreview;
-    GameObject calibrationPreviewFrame, gamePreviewFrame;
-    SettingsScreen settingsScreen;
-    TMP_Text menuInfo;
     int participant = 1;
+
+
     string defaultSettingsJson;
     float defaultNoseReach = 0.27f;
 
@@ -76,7 +127,6 @@ public class PrototypeApp : MonoBehaviour
 
     void Start()
     {
-        games = GetComponents<Minigame>();
         head = (Application.isEditor && touchInputInEditor) || cameraInput == null ? touchInput : cameraInput;
         if (head == null) head = cameraInput;
 
@@ -84,12 +134,37 @@ public class PrototypeApp : MonoBehaviour
         if (MoveNetInput != null) defaultNoseReach = MoveNetInput.noseReach;
         LoadPrefs();
 
-        BuildUI();
+        ConnectButtons();
+        DefineSettings();
+        UpdateInputLabel();
         ShowMenu();
     }
 
     // ---------------------------------------------------------------- screens
+    void ConnectButtons()
+    {
+        foreach (var entry in games)
+        {
+            if (entry == null || entry.playButton == null) continue;
+            if (entry.prefab == null)
+            {
+                entry.playButton.interactable = false;   // game not built yet
+                continue;
+            }
+            var prefab = entry.prefab;   // copy for the lambda
+            entry.playButton.onClick.AddListener(() => StartGame(prefab));
+        }
 
+        OnClick(settingsButton, ShowSettings);
+        OnClick(inputButton, ToggleInput);
+        OnClick(playAgainButton, () => { if (selected != null) StartGame(selected); });
+        foreach (var b in menuButtons) OnClick(b, ShowMenu);
+        if (settingsScreen != null) OnClick(settingsScreen.resetButton, ResetToDefaults);
+    }
+    static void OnClick(Button button, UnityAction action)
+    {
+        if (button != null) button.onClick.AddListener(action);
+    }
     void ShowMenu()
     {
         StopCurrentGame();
@@ -99,64 +174,108 @@ public class PrototypeApp : MonoBehaviour
 
     void ShowSettings()
     {
+        if (settingsScreen == null) return;
         settingsScreen.Refresh();
-        SetScreen(settingsScreen.Root);
+        SetScreen(settingsScreen.gameObject);
     }
 
-    void StartGame(Minigame game)
+    void StartGame(Minigame prefab)
     {
         if (head == null)
         {
             Debug.LogError("PrototypeApp: no head input assigned.");
             return;
         }
-        current = game;
-        hudTitle.text = game.Title;
+        StopCurrentGame();
+        selected = prefab;
+        if (hudTitle != null) hudTitle.text = prefab.Title;
         SetScreen(calibrationScreen);
         head.StartCalibration(calibrationSeconds);
     }
 
-    void BeginCurrentGame()
+    void BeginSelectedGame()
     {
-        SetScreen(gameScreen);
+        SetScreen(gameScreen);   // first, so the game area has its size
+        current = Instantiate(selected, gameArea);
+        current.name = selected.name;
         var context = new SessionContext { participant = ParticipantCode, recordRawAngles = recordRawAngles };
-        current.Begin(gameArea, head, settings, context, OnGameFinished);
+        current.Begin(head, settings, context, OnGameFinished);
     }
 
     void OnGameFinished(MinigameResult result)
     {
-        resultTitle.text = result.title;
-        resultBody.text = string.Join("\n", result.lines);
-        StopCurrentGame(keepSelection: true);
+        if (resultTitle != null) resultTitle.text = result.title;
+        if (resultBody != null) resultBody.text = string.Join("\n", result.lines);
+        StopCurrentGame();
         SetScreen(resultScreen);
     }
 
-    void StopCurrentGame(bool keepSelection = false)
+    void StopCurrentGame()
     {
-        if (current != null) current.Stop();
-        if (!keepSelection) current = null;
+        if (current == null) return;
+        current.Stop();
+        Destroy(current.gameObject);
+        current = null;
     }
 
-    void SetScreen(RectTransform screen)
+    void SetScreen(GameObject screen)
     {
-        menuScreen.gameObject.SetActive(screen == menuScreen);
-        calibrationScreen.gameObject.SetActive(screen == calibrationScreen);
-        gameScreen.gameObject.SetActive(screen == gameScreen);
-        resultScreen.gameObject.SetActive(screen == resultScreen);
-        settingsScreen.Root.gameObject.SetActive(screen == settingsScreen.Root);
+        Show(menuScreen, screen);
+        Show(calibrationScreen, screen);
+        Show(gameScreen, screen);
+        Show(resultScreen, screen);
+        if (settingsScreen != null) Show(settingsScreen.gameObject, screen);
     }
 
     void ToggleInput()
     {
         if (cameraInput == null || touchInput == null) return;
         head = head == cameraInput ? touchInput : cameraInput;
-        UIFactory.SetLabel(inputButton, InputLabel());
+        UpdateInputLabel();
     }
-
+    static void Show(GameObject candidate, GameObject active)
+    {
+        if (candidate != null) candidate.SetActive(candidate == active);
+    }
+    void UpdateInputLabel()
+    {
+        if (inputButton == null) return;
+        var label = inputButton.GetComponentInChildren<TMP_Text>();
+        if (label != null) label.text = head == touchInput ? "Input: touch (test mode)" : "Input: camera";
+    }
     string InputLabel() => head == touchInput ? "Input: touch (test mode)" : "Input: camera";
 
     // ---------------------------------------------------------------- saved settings
+    void DefineSettings()
+    {
+        var screen = settingsScreen;
+        if (screen == null) return;
+        var s = settings;
+        screen.Changed = SavePrefs;
 
+        screen.Number(SettingId.Participant, () => participant, v => participant = Mathf.RoundToInt(v),
+                      1f, 1f, 99f, v => "P" + Mathf.RoundToInt(v).ToString("00"));
+        screen.Number(SettingId.TargetAngle, () => s.targetDegrees, v => s.targetDegrees = v, 5f, 10f, 90f, v => $"{v:0}°");
+        screen.Number(SettingId.Tolerance, () => s.toleranceDegrees, v => s.toleranceDegrees = v, 1f, 2f, 25f, v => $"{v:0}°");
+        screen.Number(SettingId.HoldTime, () => s.holdSeconds, v => s.holdSeconds = v, 0.5f, 0f, 10f, v => $"{v:0.0} s");
+        screen.Number(SettingId.RepsPerSide, () => s.repsPerSide, v => s.repsPerSide = Mathf.RoundToInt(v), 1f, 1f, 20f, v => $"{v:0}");
+        screen.Number(SettingId.MaxTurnSpeed, () => s.maxTurnSpeed, v => s.maxTurnSpeed = v, 10f, 20f, 300f, v => $"{v:0}°/s");
+        screen.Number(SettingId.PathSwing, () => s.cycleSeconds, v => s.cycleSeconds = v, 1f, 4f, 20f, v => $"{v:0} s");
+        screen.Number(SettingId.CleaningTime, () => s.gameSeconds, v => s.gameSeconds = v, 10f, 20f, 300f, v => $"{v:0} s");
+
+        screen.Toggle(SettingId.CameraInGame, () => showCameraInGame, v => showCameraInGame = v);
+        screen.Toggle(SettingId.AngleReadout, () => showDebugReadout, v => showDebugReadout = v);
+        screen.Toggle(SettingId.RecordEveryFrame, () => recordRawAngles, v => recordRawAngles = v);
+        if (MoveNetInput != null)
+        {
+            var m = MoveNetInput;
+            screen.Number(SettingId.NoseReach, () => m.noseReach, v => m.noseReach = v, 0.01f, 0.10f, 0.60f, v => $"{v:0.00}");
+            screen.Toggle(SettingId.InvertDirection, () => m.invert, v => m.invert = v);
+        }
+
+        screen.Info(() => $"{SessionLogger.CountSessions()} sessions saved on this phone. Files:\n{SessionLogger.Folder}");
+        screen.Bind();
+    }
     void LoadPrefs()
     {
         SettingsStore.LoadExercise(settings);
@@ -194,7 +313,8 @@ public class PrototypeApp : MonoBehaviour
             MoveNetInput.invert = false;
         }
         SavePrefs();
-        settingsScreen.Refresh();
+        if (settingsScreen != null) 
+            settingsScreen.Refresh();
     }
 
     void RefreshMenuInfo()
@@ -219,248 +339,66 @@ public class PrototypeApp : MonoBehaviour
         if (head == null) return;
         UpdateCameraPreviews();
 
-        if (calibrationScreen.gameObject.activeSelf)
+        if (calibrationScreen != null && calibrationScreen.activeSelf) UpdateCalibration();
+        if (gameScreen != null && gameScreen.activeSelf) UpdateGameScreen();
+    }
+    void UpdateCalibration()
+    {
+        if (head.IsCalibrating)
         {
-            if (head.IsCalibrating)
-            {
+            if (calibrationText != null)
                 calibrationText.text = head.IsTracking
-                    ? "Sit up straight and look at the phone.\n\nHold still..."
-                    : "I can't see you yet.\nPut the phone so your head and shoulders are in view.";
-            }
-            else if (head.LastCalibrationOk)
+                    ? "Look straight at the phone for 3 seconds"
+                    : "Sit so I can see your head and shoulders";
+            if (calibrationOutline != null)
             {
-                BeginCurrentGame();
-            }
-            else
-            {
-                head.StartCalibration(calibrationSeconds);   // nothing seen: try again
+                var sprite = head.IsTracking ? outlineAligned : outlineSearching;
+                if (sprite != null) calibrationOutline.sprite = sprite;
             }
         }
-
-        if (gameScreen.gameObject.activeSelf)
+        else if (head.LastCalibrationOk)
         {
-            bool lost = !head.IsTracking;
-            lostOverlay.SetActive(lost);
-            hudReadout.gameObject.SetActive(showDebugReadout);
-            if (showDebugReadout)
-            {
-                hudReadout.text = head.IsTracking
-                    ? $"turn {head.TurnDegrees:+0;-0;0} deg   speed {head.TurnSpeed:0} deg/s" +
-                      (head.ShouldersTurning ? "   SHOULDERS" : "")
-                    : "no tracking";
-            }
+            BeginSelectedGame();
+        }
+        else
+        {
+            head.StartCalibration(calibrationSeconds);   // nothing seen: try again
         }
     }
+    void UpdateGameScreen()
+    {
+        bool tracking = head.IsTracking;
+        if (lostOverlay != null) lostOverlay.SetActive(!tracking);
+        if (trackingDot != null) trackingDot.color = tracking ? trackingOnColor : trackingLostColor;
 
+        if (hudReadout != null)
+        {
+            hudReadout.gameObject.SetActive(showDebugReadout);
+            if (showDebugReadout)
+                hudReadout.text = tracking
+                    ? $"turn {head.TurnDegrees:+0;-0;0}°  speed {head.TurnSpeed:0}°/s" + (head.ShouldersTurning ? "  SHOULDERS" : "")
+                    : "no tracking";
+        }
+    }
     /// <summary>Shows the live camera picture: large while calibrating, small in a corner while playing.</summary>
     void UpdateCameraPreviews()
     {
         bool cameraMode = head == cameraInput && cameraFeed != null && cameraFeed.Upright != null;
-        calibrationPreviewFrame.SetActive(cameraMode);
-        gamePreviewFrame.SetActive(cameraMode && showCameraInGame);
+        if (calibrationPreviewFrame != null) calibrationPreviewFrame.SetActive(cameraMode);
+        if (gamePreviewFrame != null) gamePreviewFrame.SetActive(cameraMode && showCameraInGame);
         if (!cameraMode) return;
 
         // The upright texture can be recreated (e.g. when its size changes), so assign it every frame.
         var tex = cameraFeed.Upright;
         float aspect = (float)tex.width / tex.height;
-        foreach (var preview in new[] { calibrationPreview, gamePreview })
-        {
-            preview.texture = tex;
-            preview.GetComponent<AspectRatioFitter>().aspectRatio = aspect;
-        }
+        ShowPicture(calibrationPreview, tex, aspect);
+        ShowPicture(gamePreview, tex, aspect);
     }
-
-    /// <summary>A dark frame with a RawImage inside that keeps the camera's proportions.</summary>
-    RawImage CreatePreview(Transform parent, string name, Vector2 anchor, Vector2 size, Vector2 offset, out GameObject frame)
+    static void ShowPicture(RawImage preview, Texture tex, float aspect)
     {
-        var frameImage = UIFactory.Image(name, parent, new Color(0f, 0f, 0f, 0.5f));
-        UIFactory.Place(frameImage.rectTransform, anchor, size, offset);
-        frame = frameImage.gameObject;
-
-        var r = UIFactory.Stretch(UIFactory.Rect("Picture", frame.transform));
-        var raw = r.gameObject.AddComponent<RawImage>();
-        raw.raycastTarget = false;
-        var fitter = r.gameObject.AddComponent<AspectRatioFitter>();
-        fitter.aspectMode = AspectRatioFitter.AspectMode.FitInParent;
-        fitter.aspectRatio = 0.75f;
-        return raw;
-    }
-
-    // ---------------------------------------------------------------- UI building
-
-    void BuildUI()
-    {
-        if (FindFirstObjectByType<EventSystem>() == null)
-        {
-            var es = new GameObject("EventSystem", typeof(EventSystem));
-#if ENABLE_INPUT_SYSTEM
-            es.AddComponent<InputSystemUIInputModule>();
-#else
-            es.AddComponent<StandaloneInputModule>();
-#endif
-        }
-
-        var canvasGo = new GameObject("AppCanvas", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
-        canvasGo.transform.SetParent(transform, false);
-        var canvas = canvasGo.GetComponent<Canvas>();
-        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-        canvas.sortingOrder = 10;   // draw above any test canvas in the scene
-        var scaler = canvasGo.GetComponent<CanvasScaler>();
-        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution = new Vector2(1080, 1920);
-        scaler.matchWidthOrHeight = 0f;   // match width: 1080 units wide on every phone, height varies
-
-        var root = UIFactory.Stretch((RectTransform)canvasGo.transform);
-        UIFactory.Stretch(UIFactory.Image("Background", root, Background).rectTransform);
-
-        BuildMenu(root);
-        BuildCalibration(root);
-        BuildGameScreen(root);
-        BuildResults(root);
-        BuildSettings(root);
-    }
-
-    void BuildMenu(RectTransform root)
-    {
-        menuScreen = UIFactory.Stretch(UIFactory.Rect("Menu", root));
-
-        var title = UIFactory.Text("Title", menuScreen, "Neck exercises\nRotatie in zit", 72);
-        UIFactory.Place(title.rectTransform, new Vector2(0.5f, 1f), new Vector2(1000, 260), new Vector2(0, -220));
-
-        var sub = UIFactory.Text("Subtitle", menuScreen, "Choose a minigame", 40, TextAlignmentOptions.Center,
-                                 new Color(1f, 1f, 1f, 0.7f));
-        UIFactory.Place(sub.rectTransform, new Vector2(0.5f, 1f), new Vector2(1000, 80), new Vector2(0, -400));
-
-        float y = -560;
-        foreach (var game in games)
-        {
-            var g = game;   // capture for the lambda
-            var b = UIFactory.Button("Play " + g.Title, menuScreen, g.Title, () => StartGame(g), null, 52);
-            UIFactory.Place((RectTransform)b.transform, new Vector2(0.5f, 1f), new Vector2(800, 170), new Vector2(0, y));
-            y -= 210;
-        }
-        if (games.Length == 0)
-        {
-            var warn = UIFactory.Text("NoGames", menuScreen,
-                "No minigames found.\nAdd LighthouseGame, WindingPathGame and CleaningGame to the App object.", 36);
-            UIFactory.Place(warn.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(900, 300), Vector2.zero);
-        }
-
-        var settingsButton = UIFactory.Button("PhysioSettings", menuScreen, "Physio settings", ShowSettings, Panel, 36);
-        UIFactory.Place((RectTransform)settingsButton.transform, new Vector2(0.5f, 0f), new Vector2(800, 110), new Vector2(0, 400));
-
-        inputButton = UIFactory.Button("InputToggle", menuScreen, InputLabel(), ToggleInput, Panel, 36);
-        UIFactory.Place((RectTransform)inputButton.transform, new Vector2(0.5f, 0f), new Vector2(800, 110), new Vector2(0, 260));
-
-        menuInfo = UIFactory.Text("Info", menuScreen, "", 28, TextAlignmentOptions.Center, new Color(1f, 1f, 1f, 0.55f));
-        UIFactory.Place(menuInfo.rectTransform, new Vector2(0.5f, 0f), new Vector2(1000, 100), new Vector2(0, 130));
-    }
-
-    void BuildSettings(RectTransform root)
-    {
-        var s = settings;
-        settingsScreen = new SettingsScreen(root, "Physio settings");
-        settingsScreen.Changed = SavePrefs;
-
-        var back = UIFactory.Button("Back", settingsScreen.Root, "< Menu", ShowMenu, Panel, 38);
-        UIFactory.Place((RectTransform)back.transform, new Vector2(0f, 1f), new Vector2(240, 100), new Vector2(150, -90));
-
-        settingsScreen.Header("Participant");
-        settingsScreen.Number("Participant code", () => participant, v => participant = Mathf.RoundToInt(v),
-                              1f, 1f, 99f, v => "P" + Mathf.RoundToInt(v).ToString("00"));
-
-        settingsScreen.Header("Exercise: rotatie in zit");
-        settingsScreen.Number("Target angle", () => s.targetDegrees, v => s.targetDegrees = v, 5f, 10f, 90f, v => $"{v:0}°");
-        settingsScreen.Number("Tolerance", () => s.toleranceDegrees, v => s.toleranceDegrees = v, 1f, 2f, 25f, v => $"{v:0}°");
-        settingsScreen.Number("Hold time", () => s.holdSeconds, v => s.holdSeconds = v, 0.5f, 0f, 10f, v => $"{v:0.0} s");
-        settingsScreen.Number("Reps per side", () => s.repsPerSide, v => s.repsPerSide = Mathf.RoundToInt(v), 1f, 1f, 20f, v => $"{v:0}");
-        settingsScreen.Number("Max turn speed", () => s.maxTurnSpeed, v => s.maxTurnSpeed = v, 10f, 20f, 300f, v => $"{v:0}°/s");
-        settingsScreen.Number("Path: one swing", () => s.cycleSeconds, v => s.cycleSeconds = v, 1f, 4f, 20f, v => $"{v:0} s");
-        settingsScreen.Number("Cleaning: time limit", () => s.gameSeconds, v => s.gameSeconds = v, 10f, 20f, 300f, v => $"{v:0} s");
-
-        settingsScreen.Header("Display, data and tracking");
-        settingsScreen.Toggle("Camera picture in game", () => showCameraInGame, v => showCameraInGame = v);
-        settingsScreen.Toggle("Angle readout (testing)", () => showDebugReadout, v => showDebugReadout = v);
-        settingsScreen.Toggle("Record every frame", () => recordRawAngles, v => recordRawAngles = v);
-        if (MoveNetInput != null)
-        {
-            var m = MoveNetInput;
-            settingsScreen.Number("Nose reach (tuning)", () => m.noseReach, v => m.noseReach = v, 0.01f, 0.10f, 0.60f, v => $"{v:0.00}");
-            settingsScreen.Toggle("Invert direction", () => m.invert, v => m.invert = v);
-        }
-
-        settingsScreen.Info(() =>
-            $"{SessionLogger.CountSessions()} sessions saved on this phone. Files:\n{SessionLogger.Folder}");
-        settingsScreen.Button("Reset to defaults", ResetToDefaults, new Color(0.45f, 0.20f, 0.20f));
-
-        settingsScreen.Root.gameObject.SetActive(false);
-    }
-
-    void BuildCalibration(RectTransform root)
-    {
-        calibrationScreen = UIFactory.Stretch(UIFactory.Rect("Calibration", root));
-        calibrationText = UIFactory.Text("Text", calibrationScreen, "", 46);
-        UIFactory.Place(calibrationText.rectTransform, new Vector2(0.5f, 1f), new Vector2(950, 300), new Vector2(0, -330));
-
-        // Large live picture, so the patient can check that head and shoulders are in view.
-        calibrationPreview = CreatePreview(calibrationScreen, "CalibrationPreview",
-            new Vector2(0.5f, 0.5f), new Vector2(900, 1150), new Vector2(0, -180), out calibrationPreviewFrame);
-
-        var back = UIFactory.Button("Back", calibrationScreen, "< Menu", ShowMenu, Panel, 38);
-        UIFactory.Place((RectTransform)back.transform, new Vector2(0f, 1f), new Vector2(240, 100), new Vector2(150, -90));
-    }
-
-    void BuildGameScreen(RectTransform root)
-    {
-        gameScreen = UIFactory.Stretch(UIFactory.Rect("Game", root));
-
-        // The game draws everything below the top bar.
-        gameArea = UIFactory.Stretch(UIFactory.Rect("GameArea", gameScreen));
-        gameArea.offsetMax = new Vector2(0, -160);
-
-        var bar = UIFactory.Image("TopBar", gameScreen, Panel).rectTransform;
-        bar.anchorMin = new Vector2(0, 1);
-        bar.anchorMax = new Vector2(1, 1);
-        bar.pivot = new Vector2(0.5f, 1f);
-        bar.sizeDelta = new Vector2(0, 160);
-        bar.anchoredPosition = Vector2.zero;
-
-        var back = UIFactory.Button("Back", bar, "< Menu", ShowMenu, new Color(1, 1, 1, 0.12f), 38);
-        UIFactory.Place((RectTransform)back.transform, new Vector2(0f, 0.5f), new Vector2(220, 100), new Vector2(140, 0));
-
-        hudTitle = UIFactory.Text("Title", bar, "", 44);
-        UIFactory.Place(hudTitle.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(560, 70), new Vector2(60, 25));
-
-        hudReadout = UIFactory.Text("Readout", bar, "", 26, TextAlignmentOptions.Center, new Color(1, 1, 1, 0.6f));
-        UIFactory.Place(hudReadout.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(760, 50), new Vector2(60, -40));
-
-        lostOverlay = UIFactory.Image("LostOverlay", gameScreen, new Color(0, 0, 0, 0.75f)).gameObject;
-        UIFactory.Stretch((RectTransform)lostOverlay.transform);
-        lostText = UIFactory.Text("Text", lostOverlay.transform,
-            "I can't see you.\n\nMake sure your face and both shoulders are in view.\nThe game waits for you.", 48);
-        UIFactory.Place(lostText.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(950, 500), Vector2.zero);
-        lostOverlay.SetActive(false);
-
-        // Small live picture in the top-right corner (drawn above the 'can't see you' overlay,
-        // so the patient can see how to get back into view).
-        gamePreview = CreatePreview(gameScreen, "GamePreview",
-            new Vector2(1f, 1f), new Vector2(240, 320), new Vector2(-140, -350), out gamePreviewFrame);
-    }
-
-    void BuildResults(RectTransform root)
-    {
-        resultScreen = UIFactory.Stretch(UIFactory.Rect("Results", root));
-
-        resultTitle = UIFactory.Text("Title", resultScreen, "", 68);
-        UIFactory.Place(resultTitle.rectTransform, new Vector2(0.5f, 1f), new Vector2(1000, 160), new Vector2(0, -300));
-
-        resultBody = UIFactory.Text("Body", resultScreen, "", 44, TextAlignmentOptions.Top);
-        UIFactory.Place(resultBody.rectTransform, new Vector2(0.5f, 1f), new Vector2(950, 700), new Vector2(0, -750));
-
-        var again = UIFactory.Button("Again", resultScreen, "Play again", () => { if (current != null) StartGame(current); }, null, 48);
-        UIFactory.Place((RectTransform)again.transform, new Vector2(0.5f, 0f), new Vector2(700, 150), new Vector2(0, 460));
-
-        var menu = UIFactory.Button("Menu", resultScreen, "Back to menu", ShowMenu, Panel, 48);
-        UIFactory.Place((RectTransform)menu.transform, new Vector2(0.5f, 0f), new Vector2(700, 150), new Vector2(0, 270));
+        if (preview == null) return;
+        preview.texture = tex;
+        var fitter = preview.GetComponent<AspectRatioFitter>();
+        if (fitter != null) fitter.aspectRatio = aspect;
     }
 }

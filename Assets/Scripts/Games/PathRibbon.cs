@@ -3,7 +3,8 @@ using UnityEngine.UI;
 
 public class PathRibbon : MonoBehaviour
 {
-    public Color color = new Color(0.93f, 0.86f, 0.70f);
+    [Tooltip("One strip of the path that will be used for the whole path.")]
+    public Image stripTemplate;
     public float amplitude = 0.36f;    // swing from the centre (fraction of width)
     public float wavelength = 1.2f;    // height of one full swing (1 = whole rect height)
     public float width = 0.15f;        // path width (fraction of width)
@@ -50,6 +51,7 @@ public class PathRibbon : MonoBehaviour
     void Redraw()
     {
         if (strips == null || strips.Length != segments) CreateStrips();
+        if (strips == null) return;   // no template assigned
 
         for (int i = 0; i < segments; i++)
         {
@@ -61,24 +63,29 @@ public class PathRibbon : MonoBehaviour
             r.anchorMax = new Vector2(centre + HalfWidth, (float)(i + 1) / segments);
             r.offsetMin = new Vector2(0f, -1f);   // 1 pixel overlap so no gaps show between strips
             r.offsetMax = new Vector2(0f, 1f);
-            strips[i].color = color;
         }
     }
 
     void CreateStrips()
     {
+        if (stripTemplate == null)
+        {
+            Debug.LogError("PathRibbon: assign a Strip Template (an Image child of the Path object).");
+            return;
+        }
         if (strips != null)
             foreach (var s in strips)
                 if (s != null) Destroy(s.gameObject);
 
+        stripTemplate.gameObject.SetActive(false);
         strips = new Image[segments];
         for (int i = 0; i < segments; i++)
         {
-            var go = new GameObject("Strip_" + i, typeof(RectTransform), typeof(Image));
-            go.transform.SetParent(transform, false);
-            var img = go.GetComponent<Image>();
-            img.raycastTarget = false;
-            strips[i] = img;
+            var copy = Instantiate(stripTemplate, transform);
+            copy.name = "Strip_" + i;
+            copy.raycastTarget = false;
+            copy.gameObject.SetActive(true);
+            strips[i] = copy;
         }
     }
 }
