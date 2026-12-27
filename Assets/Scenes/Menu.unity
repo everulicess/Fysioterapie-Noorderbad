@@ -4997,6 +4997,10 @@ PrefabInstance:
     serializedVersion: 3
     m_TransformParent: {fileID: 425360232}
     m_Modifications:
+    - target: {fileID: 186381754822926355, guid: 9443e499c6d18d94eaa4c473d16f20da, type: 3}
+      propertyPath: m_RaycastTarget
+      value: 0
+      objectReference: {fileID: 0}
     - target: {fileID: 750251474326130219, guid: 9443e499c6d18d94eaa4c473d16f20da, type: 3}
       propertyPath: m_Name
       value: TopBar
@@ -5007,7 +5011,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 1140022031741321315, guid: 9443e499c6d18d94eaa4c473d16f20da, type: 3}
       propertyPath: m_AnchorMax.x
-      value: 0
+      value: 1
       objectReference: {fileID: 0}
     - target: {fileID: 1140022031741321315, guid: 9443e499c6d18d94eaa4c473d16f20da, type: 3}
       propertyPath: m_AnchorMax.y
@@ -5020,6 +5024,18 @@ PrefabInstance:
     - target: {fileID: 1140022031741321315, guid: 9443e499c6d18d94eaa4c473d16f20da, type: 3}
       propertyPath: m_AnchorMin.y
       value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 1140022031741321315, guid: 9443e499c6d18d94eaa4c473d16f20da, type: 3}
+      propertyPath: m_SizeDelta.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 1140022031741321315, guid: 9443e499c6d18d94eaa4c473d16f20da, type: 3}
+      propertyPath: m_AnchoredPosition.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 1140022031741321315, guid: 9443e499c6d18d94eaa4c473d16f20da, type: 3}
+      propertyPath: m_AnchoredPosition.y
+      value: 8
       objectReference: {fileID: 0}
     - target: {fileID: 1985532107656144707, guid: 9443e499c6d18d94eaa4c473d16f20da, type: 3}
       propertyPath: m_AnchorMax.y
@@ -5040,6 +5056,10 @@ PrefabInstance:
     - target: {fileID: 2564347170216539299, guid: 9443e499c6d18d94eaa4c473d16f20da, type: 3}
       propertyPath: m_TextStyleHashCode
       value: -1183493901
+      objectReference: {fileID: 0}
+    - target: {fileID: 2564347170216539299, guid: 9443e499c6d18d94eaa4c473d16f20da, type: 3}
+      propertyPath: m_HorizontalAlignment
+      value: 2
       objectReference: {fileID: 0}
     - target: {fileID: 2628080981759920496, guid: 9443e499c6d18d94eaa4c473d16f20da, type: 3}
       propertyPath: m_AnchorMax.y
@@ -5992,7 +6012,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: UnityEngine.UI::UnityEngine.UI.Image
   m_Material: {fileID: 0}
   m_Color: {r: 0, g: 0, b: 0, a: 0.7490196}
-  m_RaycastTarget: 1
+  m_RaycastTarget: 0
   m_RaycastPadding: {x: 0, y: 0, z: 0, w: 0}
   m_Maskable: 1
   m_OnCullStateChanged:
@@ -6899,11 +6919,11 @@ MonoBehaviour:
   showDebugReadout: 1
   recordRawAngles: 0
   games:
-  - prefab: {fileID: 0}
+  - prefab: {fileID: 3670736874564324219, guid: ba06f3601c921d040bc5aff353728a3a, type: 3}
     playButton: {fileID: 1558449692}
-  - prefab: {fileID: 0}
+  - prefab: {fileID: 8200896023984653813, guid: 4b31b5a510d5c434c932314f72b1bd44, type: 3}
     playButton: {fileID: 1931417848}
-  - prefab: {fileID: 0}
+  - prefab: {fileID: 9144281911950832476, guid: 60c511a9115ac4f44ab199fd191de476, type: 3}
     playButton: {fileID: 1522702742}
   menuScreen: {fileID: 492052693}
   calibrationScreen: {fileID: 2098639919}
